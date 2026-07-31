@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#fff5f7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>我的个人工作台</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="assets/icons/icon-192.svg">
+  <link rel="icon" type="image/svg+xml" href="assets/icons/icon-192.svg">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- 整体布局：左侧栏 + 右侧内容 -->
+  <div class="app-layout">
+
+    <!-- 左侧固定侧边栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <button class="icon-btn" onclick="App.openSettings()" title="设置">⚙️</button>
+      </div>
+      <nav class="sidebar-nav" id="sidebarNav">
+        <!-- 板块菜单由 JS 动态生成 -->
+      </nav>
+    </aside>
+
+    <!-- 右侧主内容区 -->
+    <main class="content" id="content">
+      <!-- 各板块内容由 JS 动态加载 -->
+    </main>
+
+  </div>
+
+  <!-- 浮动添加按钮 -->
+  <button class="fab-pink" id="fab" onclick="App.onFab()">+</button>
+
+  <!-- 设置弹窗 -->
+  <div class="modal-overlay" id="modal-settings">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>⚙️ 设置</h2>
+        <button class="modal-close" onclick="Store.closeModal('modal-settings')">&times;</button>
+      </div>
+
+      <div class="segment">
+        <button class="segment-btn active" onclick="App.switchSettingsTab('ai', this)">AI 配置</button>
+        <button class="segment-btn" onclick="App.switchSettingsTab('data', this)">数据备份</button>
+        <button class="segment-btn" onclick="App.switchSettingsTab('about', this)">关于</button>
+      </div>
+
+      <div id="settings-ai">
+        <div class="card">
+          <div class="card-title">🎉 推荐：智谱 GLM（永久免费）</div>
+          <div class="text-sm text-muted mb-8">GLM-4-Flash 模型<strong style="color:var(--success)">永久免费、不限量</strong>。新用户送 2000 万 tokens。</div>
+          <div class="text-sm" style="line-height:1.9">
+            <div>① 手机浏览器打开 <a href="https://open.bigmodel.cn/login" style="color:var(--primary-light)">open.bigmodel.cn/login</a></div>
+            <div>② 点右侧"微信扫码登录"</div>
+            <div>③ 登录后到 API Keys 页面创建 Key</div>
+            <div>④ <strong>复制 Key</strong> 粘贴到下方</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🤖 AI 配置</div>
+          <div class="field">
+            <label>服务商</label>
+            <select id="aiProvider" onchange="App.applyPreset()">
+              <option value="zhipu">智谱 GLM（永久免费）</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="moonshot">月之暗面 Kimi</option>
+              <option value="qwen">通义千问</option>
+              <option value="custom">自定义</option>
+              <option value="openai">OpenAI</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>API 地址</label>
+            <input id="aiBaseUrl" placeholder="https://api.openai.com/v1">
+          </div>
+          <div class="field">
+            <label>模型名称</label>
+            <input id="aiModel" placeholder="glm-4-flash">
+          </div>
+          <div class="field">
+            <label>API Key</label>
+            <input id="aiKey" type="password" placeholder="粘贴 Key">
+          </div>
+          <button class="btn btn-block" onclick="App.saveAIConfig()">💾 保存配置</button>
+          <button class="btn btn-secondary btn-block mt-8" onclick="App.testAI()">🧪 测试连接</button>
+          <div id="aiTestResult" class="mt-8"></div>
+        </div>
+      </div>
+
+      <div id="settings-data" class="hidden">
+        <div class="card">
+          <div class="card-title">💾 数据备份</div>
+          <p class="text-sm text-muted mb-12">所有数据导出为 JSON 文件，可存到百度网盘、微信等任意位置。</p>
+          <button class="btn btn-block" onclick="App.exportData()">📤 导出全部数据</button>
+          <button class="btn btn-secondary btn-block mt-8" onclick="document.getElementById('importFile').click()">📥 从文件导入</button>
+          <input type="file" id="importFile" accept="application/json" class="hidden" onchange="App.importData(event)">
+        </div>
+      </div>
+
+      <div id="settings-about" class="hidden">
+        <div class="card">
+          <div class="card-title">📱 关于</div>
+          <p class="text-sm text-muted">我的个人工作台 v2.0</p>
+          <p class="text-sm text-muted mt-8">小红书风格侧边栏，9 大板块覆盖生活方方面面。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用模态容器 -->
+  <div class="modal-overlay" id="modal-generic">
+    <div class="modal" id="modal-generic-body"></div>
+  </div>
+
+  <!-- 强制清理旧版 Service Worker 缓存（防止卡在旧版本） -->
+  <script>
+    (async () => {
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.unregister()));
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(k => caches.delete(k)));
+        }
+      } catch (e) { console.warn('清理缓存失败:', e); }
+    })();
+  </script>
+
+  <script src="js/storage.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/views/home.js"></script>
+  <script src="js/views/media.js"></script>
+  <script src="js/views/fitness.js"></script>
+  <script src="js/views/pet.js"></script>
+  <script src="js/views/book.js"></script>
+  <script src="js/views/memo.js"></script>
+  <script src="js/views/treehole.js"></script>
+  <script src="js/views/mood.js"></script>
+  <script src="js/views/english.js"></script>
+  <script src="js/views/finance.js"></script>
+  <script src="js/views/saving.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
