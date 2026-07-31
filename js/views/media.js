@@ -270,16 +270,41 @@ Views.media = (() => {
     c.innerHTML = `
       <div class="card">
         <div class="card-title">✨ AI 写文案</div>
-        <p class="text-sm text-muted mb-12">输入选题，AI 会结合你积累的 ${frameworks.length} 个框架和偏好记忆自动写文案</p>
+        <p class="text-sm text-muted mb-12">输入选题，勾选要用的框架，AI 自动写出文案</p>
         <div class="field">
           <label>选题</label>
           <input id="writeTopic" placeholder="输入或从选题库选择">
         </div>
         <div class="field">
           <label>额外要求（可选）</label>
-          <textarea id="writeExtra" rows="3" placeholder="字数、风格、特定角度..."></textarea>
+          <textarea id="writeExtra" rows="2" placeholder="字数、风格、特定角度..."></textarea>
         </div>
-        <button class="btn btn-block" onclick="Views.media.generateContent()">✨ 生成文案</button>
+
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <label style="margin:0">🧱 选择使用的框架（共 ${frameworks.length} 个）</label>
+            <div style="font-size:12px">
+              <a href="javascript:void(0)" onclick="Views.media.toggleAllFrameworks(true)" style="color:var(--primary)">全选</a>
+              <span style="color:var(--text-dim);margin:0 4px">|</span>
+              <a href="javascript:void(0)" onclick="Views.media.toggleAllFrameworks(false)" style="color:var(--text-dim)">全不选</a>
+            </div>
+          </div>
+          ${frameworks.length === 0 ? `
+            <div style="background:var(--bg-input);padding:12px;border-radius:10px;text-align:center;color:var(--text-muted);font-size:13px">
+              还没有框架。先去「框架库」tab 添加几个框架，AI 才能按框架写文案。
+            </div>
+          ` : frameworks.map(f => `
+            <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;background:var(--bg-input);border-radius:10px;margin-bottom:6px;cursor:pointer">
+              <input type="checkbox" class="fw-checkbox" value="${f.id}" checked style="margin-top:3px;flex-shrink:0;width:18px;height:18px">
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600;font-size:14px">${escapeHtml(f.title)}</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml((f.content || '').slice(0, 50))}</div>
+              </div>
+            </label>
+          `).join('')}
+        </div>
+
+        <button class="btn btn-block" onclick="Views.media.generateContent(false)">✨ 生成文案</button>
         <div id="writeResult"></div>
       </div>
 
@@ -290,7 +315,12 @@ Views.media = (() => {
             <div class="list-item-content">
               <div class="list-item-title">${escapeHtml(w.topic)}</div>
               <div class="list-item-desc" style="max-height:60px;overflow:hidden">${escapeHtml(w.content.slice(0, 100))}...</div>
-              <div class="list-item-meta">使用 ${w.frameworkCount || 0} 个框架 · ${formatDate(w.createdAt)}</div>
+              <div class="list-item-meta">
+                ${w.usedFrameworkTitles && w.usedFrameworkTitles.length > 0
+                  ? `用了 ${w.usedFrameworkTitles.length} 个框架：${escapeHtml(w.usedFrameworkTitles.join('、'))}`
+                  : `使用 ${w.frameworkCount || 0} 个框架`}
+                · ${formatDate(w.createdAt)}
+              </div>
             </div>
             <div class="list-item-actions">
               <button class="btn btn-sm btn-ghost" onclick="Views.media.viewWriting('${w.id}')" title="查看">👁️</button>
@@ -303,11 +333,23 @@ Views.media = (() => {
     `;
   }
 
+  /** 全选/全不选框架 */
+  function toggleAllFrameworks(checked) {
+    document.querySelectorAll('.fw-checkbox').forEach(cb => { cb.checked = checked; });
+  }
+
+  /** 读取勾选的框架对象 */
+  async function getSelectedFrameworks() {
+    const checkedIds = Array.from(document.querySelectorAll('.fw-checkbox:checked')).map(cb => cb.value);
+    const all = await Store.getAll(Store.STORES.frameworks);
+    return all.filter(f => checkedIds.includes(f.id));
+  }
+
   async function startWriting() {
     document.getElementById('writeTopic')?.focus();
   }
 
-  async function generateContent() {
+  async function generateContent(isRegen = false) {
     if (!AI.isReady()) {
       Store.showToast('请先在设置中配置 AI');
       App.openSettings();
@@ -317,30 +359,52 @@ Views.media = (() => {
     if (!topic) { Store.showToast('请输入选题'); return; }
     const extra = document.getElementById('writeExtra').value.trim();
 
+    const selectedFws = await getSelectedFrameworks();
+    if (selectedFws.length === 0) {
+      Store.showToast('请至少勾选一个框架（或先去框架库添加）');
+      return;
+    }
+
     const resultEl = document.getElementById('writeResult');
-    resultEl.innerHTML = '<div class="ai-output"><div class="ai-loading"><div class="spinner"></div>正在基于你的框架和偏好写文案...</div></div>';
+    resultEl.innerHTML = `<div class="ai-output"><div class="ai-loading"><div class="spinner"></div>${isRegen ? '正在重新生成不同版本...' : '正在基于你勾选的框架写文案...'}</div></div>`;
 
     try {
-      const { content, memorySummary } = await AI.writeContent(topic, extra);
+      const { content, memorySummary, usedFrameworkTitles } = await AI.writeContent(topic, extra, selectedFws, isRegen);
+      const fwBadges = (usedFrameworkTitles || []).map(t => `<span class="tag tag-primary" style="margin:2px">${escapeHtml(t)}</span>`).join('');
+
       resultEl.innerHTML = `
         <div class="ai-output">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <strong>📝 生成结果</strong>
-            <div>
-              <button class="btn btn-sm btn-ghost" onclick="Views.media.copyText(\`${escapeBacktick(content)}\`)">📋 复制</button>
-              <button class="btn btn-sm btn-ghost" onclick="Views.media.optimizeInline(\`${escapeBacktick(content)}\`)">✨ 优化</button>
-            </div>
+            <strong>📝 ${isRegen ? '重新生成结果' : '生成结果'}</strong>
           </div>
-          <div>${escapeHtml(content)}</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
+            本次用了 ${usedFrameworkTitles.length} 个框架：
+            <div style="margin-top:4px">${fwBadges}</div>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:10px;margin-bottom:10px;white-space:pre-wrap;line-height:1.7">${escapeHtml(content)}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-sm btn-block" onclick="Views.media.copyText(\`${escapeBacktick(content)}\`)">📋 复制全文</button>
+            <button class="btn btn-sm btn-secondary btn-block" onclick="Views.media.generateContent(true)">✨ 再生成一版</button>
+            <button class="btn btn-sm btn-secondary btn-block" onclick="Views.media.optimizeInline(\`${escapeBacktick(content)}\`)">🔧 优化这篇</button>
+          </div>
           ${memorySummary ? `<div class="mt-8" style="border-top:1px solid var(--border);padding-top:8px;font-size:12px;color:var(--text-dim)">🧠 AI 已记住：${escapeHtml(memorySummary)}</div>` : ''}
         </div>
       `;
-      Store.showToast('✅ 文案已生成');
-      // 刷新历史列表
+      Store.showToast(isRegen ? '✅ 已重新生成' : '✅ 文案已生成');
+      // 刷新历史列表（保留当前结果和输入）
       await renderTab();
-      // 重新填入选题
-      document.getElementById('writeTopic').value = topic;
-      document.getElementById('writeExtra').value = extra;
+      // 重新填入选题和额外要求（renderTab 会重置 DOM）
+      const topicInput = document.getElementById('writeTopic');
+      const extraInput = document.getElementById('writeExtra');
+      if (topicInput) topicInput.value = topic;
+      if (extraInput) extraInput.value = extra;
+      // 重新勾选之前选的框架
+      if (selectedFws.length > 0) {
+        const ids = selectedFws.map(f => f.id);
+        document.querySelectorAll('.fw-checkbox').forEach(cb => {
+          cb.checked = ids.includes(cb.value);
+        });
+      }
     } catch (err) {
       resultEl.innerHTML = `<div class="ai-output" style="color:var(--danger)">❌ ${err.message}</div>`;
     }
@@ -404,6 +468,9 @@ Views.media = (() => {
   async function viewWriting(id) {
     const w = await Store.getById(Store.STORES.writings, id);
     if (!w) return;
+    const fwInfo = (w.usedFrameworkTitles && w.usedFrameworkTitles.length > 0)
+      ? `用了 ${w.usedFrameworkTitles.length} 个框架：${escapeHtml(w.usedFrameworkTitles.join('、'))}`
+      : `使用 ${w.frameworkCount || 0} 个框架`;
     App.showGenericModal(`
       <div class="modal-header">
         <h2>📝 文案详情</h2>
@@ -411,7 +478,7 @@ Views.media = (() => {
       </div>
       <div class="card">
         <div class="list-item-title">${escapeHtml(w.topic)}</div>
-        <div class="text-xs text-muted mb-8">${formatDate(w.createdAt)} · 使用 ${w.frameworkCount || 0} 个框架</div>
+        <div class="text-xs text-muted mb-8">${formatDate(w.createdAt)} · ${fwInfo}</div>
         <div style="white-space:pre-wrap;line-height:1.6">${escapeHtml(w.content)}</div>
         <div class="flex gap-8 mt-12">
           <button class="btn btn-sm btn-block" onclick="Views.media.copyText(\`${escapeBacktick(w.content)}\`)">📋 复制</button>
@@ -546,7 +613,7 @@ Views.media = (() => {
     render, switchTab,
     showTopicEditor, saveTopic, editTopic, deleteTopic, useTopicForWrite,
     showFrameworkEditor, saveFramework, editFramework, deleteFramework,
-    generateContent, optimizeExisting, optimizeInline, doOptimize, viewWriting, deleteWriting,
+    toggleAllFrameworks, generateContent, optimizeExisting, optimizeInline, doOptimize, viewWriting, deleteWriting,
     runAnalysis, viewAnalysis, deleteAnalysis,
     copyText
   };

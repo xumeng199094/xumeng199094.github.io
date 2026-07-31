@@ -130,9 +130,13 @@ const AI = (() => {
   }
 
   /* ===== 场景 1：基于积累框架写文案 ===== */
-  async function writeContent(topic, extraRequirements = '') {
-    const frameworks = await loadFrameworks();
+  async function writeContent(topic, extraRequirements = '', selectedFrameworks = null, isRegen = false) {
+    // 优先用用户勾选的框架；没勾选则 fallback 到全部框架（保持兼容）
+    const frameworks = (selectedFrameworks && selectedFrameworks.length > 0)
+      ? selectedFrameworks
+      : await loadFrameworks();
     const memories = await loadMemory();
+    const usedFrameworkTitles = frameworks.map(f => f.title);
 
     let frameworkText = '（暂无积累的框架，请自由发挥）';
     if (frameworks.length > 0) {
@@ -162,22 +166,29 @@ ${memoryText}
 
 ${extraRequirements ? `额外要求：${extraRequirements}\n` : ''}请基于上述框架和偏好，为这个选题写一篇爆款文案。`;
 
-    const result = await ask(userPrompt, systemPrompt, { temperature: 0.85, maxTokens: 2500 });
+    // 再生成时调高 temperature 产出差异化版本
+    const result = await ask(userPrompt, systemPrompt, {
+      temperature: isRegen ? 0.95 : 0.85,
+      maxTokens: 2500
+    });
 
     // 拆分正文与记忆摘要
     const parts = result.split('---');
     const content = parts[0].trim();
     const memorySummary = parts[1]?.trim();
 
-    // 保存文案 + 记忆
+    // 保存文案 + 记忆（记录用了哪些框架）
     const writing = await Store.add(Store.STORES.writings, {
-      topic, content, requirements: extraRequirements, frameworkCount: frameworks.length
+      topic, content, requirements: extraRequirements,
+      frameworkCount: frameworks.length,
+      usedFrameworkTitles,
+      isRegen
     });
     if (memorySummary) {
       await remember({ content: memorySummary, type: 'writing_style', ref: writing.id });
     }
 
-    return { content, writing, memorySummary };
+    return { content, writing, memorySummary, usedFrameworkTitles };
   }
 
   /* ===== 场景 2：优化已有文案 ===== */
